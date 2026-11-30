@@ -41,6 +41,33 @@ final class LayerTurnTests: XCTestCase {
         XCTAssertEqual(recovered?.kind, .slice(.m))
     }
 
+    /// 转回标准朝向：中心块换面了（整体旋转或中层切片都会这样），
+    /// 求解器解不了这种状态——但把它转回来就能解。
+    func test_standardOrientationRotationRestoresCenters() {
+        var state = CubeState.solved(size: 3)
+        XCTAssertNil(state.standardOrientationRotation(), "标准朝向不需要转")
+
+        // 群论意义的 E 切片：中心块换面
+        state.apply(.e)
+        XCTAssertFalse(state.hasStandardCenterOrientation(comparedTo: .solved(size: 3)))
+
+        let rotation = try? XCTUnwrap(state.standardOrientationRotation())
+        XCTAssertNotNil(rotation, "应能算出转回标准朝向的转法")
+        guard let rotation else { return }
+        let turned = state.applying(rotation)
+        XCTAssertTrue(turned.hasStandardCenterOrientation(comparedTo: .solved(size: 3)),
+                      "转完中心块应各就各位")
+        XCTAssertEqual(turned.legality, .legal, "转正之后应回到合法状态：\(turned.legality)")
+    }
+
+    /// 偶数阶没有固定中心块，朝向无所谓
+    func test_evenOrderHasNoOrientationConstraint() {
+        var state = CubeState.solved(size: 4)
+        XCTAssertNil(state.standardOrientationRotation())
+        state.apply(.r)
+        XCTAssertNil(state.standardOrientationRotation(), "偶数阶不该有朝向约束")
+    }
+
     func test_axisLookupRejectsNonAxisVectors() {
         XCTAssertEqual(CubeAxis.axis(of: V3(0, -1, 0)), .y)
         XCTAssertEqual(CubeAxis.axis(of: V3(1, 0, 0)), .x)

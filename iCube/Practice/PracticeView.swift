@@ -12,7 +12,11 @@ struct PracticeView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            ScrambleBar(model: model)
+            if model.phase == .restoring || model.phase == .restored {
+                RestoreStepBar(model: model)
+            } else {
+                ScrambleBar(model: model)
+            }
             CubeBoardView(model: model)
                 .id(model.cubeSize)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -21,6 +25,7 @@ struct PracticeView: View {
                 .overlay(alignment: .top) { TimerLabel(model: model) }
                 .overlay { SolveCard(model: model, recordCount: records.count) }
             controls
+            restoreErrorBanner
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
@@ -38,6 +43,39 @@ struct PracticeView: View {
         .fullScreenCover(isPresented: $showingRestore) {
             RestoreView(size: model.cubeSize)
                 .id(model.cubeSize)
+        }
+    }
+
+    /// 自动还原失败/不支持时的一句话说明。求解在最坏情况下可能超时，
+    /// 不能让按钮点完像没反应——原因必须留在界面上。
+    @ViewBuilder
+    private var restoreErrorBanner: some View {
+        if let error = model.restoreError {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                Text(error)
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    model.clearRestoreError()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.semibold))
+                        .padding(4)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关掉这条提示")
+            }
+            .foregroundStyle(.orange)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+            }
         }
     }
 
@@ -80,11 +118,49 @@ struct PracticeView: View {
     private var controls: some View {
         switch model.phase {
         case .idle:
-            primaryButton("打乱并开始", systemImage: "shuffle") { model.scrambleAndPlay() }
+            HStack(spacing: 8) {
+                primaryButton("打乱并开始", systemImage: "shuffle") { model.scrambleAndPlay() }
+                Button {
+                    model.enterFreePlay()
+                } label: {
+                    Label("自由拧", systemImage: "hand.draw")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
         case .scrambling:
             primaryButton("跳过打乱", systemImage: "forward.end") { model.skipScramble() }
         case .ready:
-            holdToStart
+            VStack(spacing: 8) {
+                holdToStart
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await model.requestRestore() }
+                    } label: {
+                        Group {
+                            if model.isPreparingRestore {
+                                HStack(spacing: 6) {
+                                    ProgressView()
+                                    Text("求解中…")
+                                }
+                            } else {
+                                Label("自动还原", systemImage: "wand.and.stars")
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!model.canRestore)
+
+                    Button("重置") { model.reset() }
+                        .buttonStyle(.bordered)
+                        .disabled(model.isPreparingRestore)
+                }
+            }
+        case .restoring:
+            restoreControls
+        case .restored:
+            primaryButton("再来一次", systemImage: "arrow.counterclockwise") { model.reset() }
         case .running:
             HStack {
                 Button("放弃本次", role: .destructive) { model.reset() }
@@ -95,6 +171,101 @@ struct PracticeView: View {
         }
     }
 
+    /// 自动还原的操作区：播放中给「暂停」，停下后给「继续 / 上一步 / 下一步」，
+    /// 随时可以「取消还原」把魔方放回求解前的样子。
+    private var restoreControls: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                if model.isRestoreRunning {
+                    Button {
+                        model.pauseRestore()
+                    } label: {
+                        Label("暂停", systemImage: "pause.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                } else {
+                    Button {
+                        model.playRestore()
+                    } label: {
+                        Label(model.restoreCursor == 0 ? "开始还原" : "继续",
+                              systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isRestoreFinished)
+
+                    Button {
+                        model.stepRestoreBack()
+                    } label: {
+                        Label("上一步", systemImage: "backward.frame")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(model.restoreCursor == 0 || model.isRestoreFinished)
+
+                    Button {
+                        model.stepRestore()
+                    } label: {
+                        Label("下一步", systemImage: "forward.frame")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(model.isRestoreFinished)
+                }
+            }
+            HStack(spacing: 12) {
+                restoreProgress
+                Spacer(minLength: 0)
+                Menu {
+                    ForEach(Self.restoreSpeeds) { speed in
+                        Button(speed.label) { model.restoreStepDuration = speed.duration }
+                    }
+                } label: {
+                    Label("速度", systemImage: "gauge.with.needle")
+                        .font(.footnote)
+                }
+                Button("取消还原") { model.cancelRestore() }
+                    .font(.footnote)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.orange)
+        }
+    }
+
+    /// 进度行：下一步的记法 + 走到第几步。跟着实体魔方拧时，
+    /// 光看"第 3 步"没用，得知道这一步到底是 R 还是 U'。
+    private var restoreProgress: some View {
+        HStack(spacing: 5) {
+            if let move = model.restoreCurrentMove {
+                Text("下一步")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text(move.notation)
+                    .font(.system(.callout, design: .monospaced).weight(.bold))
+                Text("第 \(model.restoreStepNumber ?? 0) / \(model.restoreTotal) 步")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            } else {
+                Text("已走完 \(model.restoreTotal) 步")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+    }
+
+    private struct RestoreSpeed: Identifiable {
+        let label: String
+        let duration: Double
+        var id: String { label }
+    }
+
+    private static let restoreSpeeds: [RestoreSpeed] = [
+        RestoreSpeed(label: "慢速", duration: 0.6),
+        RestoreSpeed(label: "正常", duration: 0.4),
+        RestoreSpeed(label: "快速", duration: 0.2)
+    ]
+
     /// 竞速式起手：按住待命，松手才开表
     private var holdToStart: some View {
         Button {
@@ -104,6 +275,7 @@ struct PracticeView: View {
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
+        .disabled(model.isPreparingRestore)
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in model.arm() }
@@ -180,10 +352,79 @@ private struct ScrambleBar: View {
                     }
                 }
             } else {
-                Text("点击下方按钮生成打乱").font(.footnote).foregroundStyle(.secondary)
+                Text(bottomHint)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
         .frame(height: 38)
+    }
+
+    /// 状态条上的一句提示。求解中要明说，不然用户以为按钮没点上。
+    private var bottomHint: String {
+        if model.isPreparingRestore { return "求解中…" }
+        switch model.phase {
+        case .ready: return "自由拧，拧乱后点「自动还原」"
+        default: return "点击下方按钮生成打乱"
+        }
+    }
+}
+
+/// 自动还原的步骤条：下一步高亮，已走完的置暗，和还原助手的步骤页同一种读法
+private struct RestoreStepBar: View {
+    let model: PracticeModel
+
+    var body: some View {
+        if let solution = model.restoreSolution {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(solution.algorithm.moves.enumerated()), id: \.offset) { index, move in
+                            VStack(spacing: 1) {
+                                Text("\(index + 1)")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(index == model.restoreCursor ? .white.opacity(0.75) : .secondary)
+                                Text(move.notation)
+                                    .font(.system(.callout, design: .monospaced).weight(.semibold))
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(background(for: index))
+                            .foregroundStyle(foreground(for: index))
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .id(index)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .onChange(of: model.restoreCursor) { _, cursor in
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        proxy.scrollTo(min(cursor, solution.count - 1), anchor: .center)
+                    }
+                }
+            }
+        } else {
+            Text(model.isPreparingRestore ? "求解中…" : "自动还原")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func background(for index: Int) -> Color {
+        if index < model.restoreCursor {
+            return Color.white.opacity(0.08)
+        }
+        if index == model.restoreCursor {
+            return Color.orange.opacity(0.85)
+        }
+        return Color.white.opacity(0.16)
+    }
+
+    private func foreground(for index: Int) -> Color {
+        if index < model.restoreCursor {
+            return .secondary
+        }
+        return index == model.restoreCursor ? .white : .primary
     }
 }
 
@@ -192,25 +433,57 @@ private struct SolveCard: View {
     let recordCount: Int
 
     var body: some View {
+        content
+            // 自动还原那张「已还原」牌子是自动淡出的，得给它一段动画；
+            // 竞速那条不参与（`showsRestoreBadge` 只在自动还原时为真）。
+            .animation(.easeOut(duration: 0.25), value: model.showsRestoreBadge)
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if case .solved(let duration) = model.phase {
             VStack(spacing: 10) {
                 Text("已还原").font(.title2.bold())
                 Text(SolveStats.format(duration))
                     .font(.system(size: 40, weight: .bold, design: .monospaced))
                     .monospacedDigit()
-                Text("\(model.moveCount) 步 · \(model.cubeSize) 阶 · 共 \(recordCount) 次记录")
+                Text(summary)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    ForEach(SolvePenalty.allCases, id: \.self) { penalty in
-                        Button(penalty.rawValue) { model.applyPenalty(penalty) }
-                            .buttonStyle(.bordered)
+                // 罚则只对计成绩的还原有意义：自由拧没有打乱串，
+                // 也就没有成绩可罚——不显示，免得点了没反应。
+                if model.scramble != nil {
+                    HStack(spacing: 8) {
+                        ForEach(SolvePenalty.allCases, id: \.self) { penalty in
+                            Button(penalty.rawValue) { model.applyPenalty(penalty) }
+                                .buttonStyle(.bordered)
+                        }
                     }
                 }
             }
             .padding(24)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
             .transition(.scale.combined(with: .opacity))
+        } else if model.phase == .restored, model.showsRestoreBadge {
+            VStack(spacing: 8) {
+                Label("已还原", systemImage: "checkmark.circle.fill")
+                    .font(.title2.bold())
+                    .foregroundStyle(.green)
+                Text("自动还原完成 · 共 \(model.restoreTotal) 步")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(24)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+            .transition(.scale.combined(with: .opacity))
         }
+    }
+
+    /// 成绩卡片里的一行说明。有打乱串才谈得上"第几次记录"，
+    /// 自由拧还原不落库，就别写记录数。
+    private var summary: String {
+        var parts = ["\(model.moveCount) 步", "\(model.cubeSize) 阶"]
+        if model.scramble != nil { parts.append("共 \(recordCount) 次记录") }
+        return parts.joined(separator: " · ")
     }
 }

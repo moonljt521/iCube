@@ -182,8 +182,12 @@ final class CubeScene {
     func rebuild(state: CubeState) {
         precondition(state.size == size, "rebuild 不能改变阶数（\(size) → \(state.size)），请新建场景")
         generation += 1
+        // 队列里的转动作废了，但回调必须照常放行——否则等它的那一方会永远挂着
+        let abandoned = pending
         pending.removeAll()
-        for handle in turns.keys { removeTurn(handle) }
+        for item in abandoned { item.completion() }
+        // `turns.keys` 是字典视图，边遍历边删会触发运行时错误
+        for handle in Array(turns.keys) { removeTurn(handle) }
         isPlayingScript = false
         for cubie in cubies { cubie.container.removeFromParent() }
         cubies.removeAll()
@@ -426,7 +430,7 @@ final class CubeScene {
     }
 
     private func drainPending() {
-        guard turns.isEmpty, isPlayingScript == false, pending.isEmpty == false else { return }
+        guard turns.isEmpty, !pending.isEmpty else { return }
         let next = pending.removeFirst()
         runPlay(next.move, duration: next.duration, completion: next.completion)
     }
@@ -462,7 +466,16 @@ final class CubeScene {
             node.container.orientation = node.rotation.quaternion
         }
         active.pivot.removeFromParent()
-        if pending.isEmpty { isPlayingScript = false }
+        if pending.isEmpty {
+            isPlayingScript = false
+        } else if turns.isEmpty {
+            // 队列里还排着转动、当前又没有在飞的：接着播下去。
+            //
+            // 这一步以前只写在脚本播放的回调里，于是**手势**结束时排队的转动
+            // 永远没人取——"松手后 120ms 内点自动还原"正好落在这个窗口里，
+            // 那一步被排进队列后既不播也不回调，还原就此挂死。
+            drainPending()
+        }
     }
 
     /// 动画结束后回调；世代号变了就作废（但仍让 await 的调用方解绑，避免悬挂）

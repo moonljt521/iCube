@@ -9,6 +9,7 @@ An iOS speedcubing practice app built with SwiftUI and RealityKit. It supports 2
 
 - **Multiple cube sizes**: full feature parity across 2x2, 3x3, and 4x4 — gestures, scrambles, timing, solve detection, and record keeping, with a global size switch
 - **WCA-style scrambles**: random scrambles aligned with official rules (11 moves for 2x2, 20 for 3x3, 40 for 4x4; 4x4 includes inner-layer turns such as 2R), replayed step by step with animation
+- **Auto-restore, step by step**: scramble the cube any way you like and let the solver take over — the step bar highlights each move as it plays and scrolls along with it; pause, step forward, or step back to follow along on a physical cube
 - **Speed timing**: stack-mate style flow — hold to ready, release to start the timer; +2 / DNF penalties supported
 - **Statistics**: best time, WCA-style averages (ao5 / ao12), and history filterable by cube size
 
@@ -122,13 +123,13 @@ iCube/
 ├── Vendor/
 │   └── SwiftTB2PKit/        # Third-party Kociemba two-phase solver (MIT); see VENDORED.md
 ├── iCube/                   # Application layer
-│   ├── Practice/            # Practice tab: scene, gestures, timer, skins, demo board
+│   ├── Practice/            # Practice tab: scene, gestures, timer, auto-restore, skins, demo board
 │   ├── Scan/                # Photo scan: capture session, preview bridge, orchestration, UI
 │   ├── Solve/               # Restore assistant: net entry, solving, step playback
 │   ├── Tutorial/            # Tutorial: data, demo model, views
 │   ├── Stats/               # Solve records and statistics
 │   └── Assets.xcassets/     # App icon and other assets
-├── iCubeTests/              # App-layer unit tests (68 tests)
+├── iCubeTests/              # App-layer unit tests (109 tests)
 └── Tools/                   # Asset generation scripts (see below)
 ```
 

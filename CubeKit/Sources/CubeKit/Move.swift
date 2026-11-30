@@ -127,6 +127,12 @@ public enum MoveKind: Hashable, Sendable {
         case .face:
             return projection == size - 1 - 2 * (depth - 1)
         case .slice:
+            // 中层切片带走这一层里的全部块，包括 4 个中心块。
+            //
+            // 这是**群论意义**上的 M/E/S：它等价于"整体转一下再转两侧外层"，
+            // 中心块因此会换面（见 `FaceletNotationTests` 里 x = R M' L' 那条）。
+            // 代价是这类状态离开了标准朝向——求解器以中心块为配色锚点，
+            // 解不了这种状态，所以**手势不允许转出中层切片**（见 CubeScene.planDrag）。
             return size % 2 == 1 && projection == 0
         case .rotation:
             return true

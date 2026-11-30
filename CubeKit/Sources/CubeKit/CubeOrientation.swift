@@ -30,6 +30,43 @@ public extension CubeState {
         return count
     }
 
+    /// 中心块是否各就各位（奇数阶才有中心块）
+    func hasStandardCenterOrientation(comparedTo other: CubeState) -> Bool {
+        for face in Face.allCases where centerColor(of: face) != other.centerColor(of: face) {
+            return false
+        }
+        return true
+    }
+
+    /// 把魔方转回**标准朝向**所需的整体旋转（nil = 已经在标准朝向）。
+    ///
+    /// ## 为什么需要
+    ///
+    /// 奇数阶靠中心块锚定配色：白顶绿前就是"标准朝向"。而**整体旋转**（x/y/z）
+    /// 以及**中层切片**（群论意义上的 M/E/S，等价于"整体转一下再转两侧外层"）
+    /// 都会把中心块带到别的面去——状态于是离开了标准朝向。
+    ///
+    /// 求解器（Kociemba）以中心块为配色锚点，**解不了离开标准朝向的状态**，
+    /// 会直接判成非法状态。所以求解前得先把魔方转回来。
+    ///
+    /// 偶数阶没有固定中心块，24 种整体旋转全都是合法状态，朝向无所谓，返回 nil。
+    ///
+    /// 返回的转动是 x/y/z 的组合，**步数最少**的那一条。
+    func standardOrientationRotation() -> Algorithm? {
+        guard size % 2 == 1 else { return nil }
+        let standard = CubeState.solved(size: size)
+        guard !hasStandardCenterOrientation(comparedTo: standard) else { return nil }
+
+        var best: (algorithm: Algorithm, count: Int)?
+        for rotation in WholeCubeRotations.all {
+            let count = rotation.count
+            if best != nil && count >= best!.count { continue }
+            guard applying(rotation).hasStandardCenterOrientation(comparedTo: standard) else { continue }
+            best = (rotation, count)
+        }
+        return best?.algorithm
+    }
+
     /// 与 `other` 是否只差一个整体旋转
     func isRotationEquivalent(to other: CubeState) -> Bool {
         guard size == other.size else { return false }
